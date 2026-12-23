@@ -144,6 +144,10 @@ the detection and mutation logic directly without needing a live target.
 
 ## Responsible use
 
+Redirects are disabled (allow_redirects=False) so you see raw auth/routing responses instead of silently following redirects.
+
+TLS verification is currently disabled (ssl=False) for local lab targets—keep it away from untrusted external networks.
+
 This tool makes real HTTP requests with credentials you supply, including
 state-changing ones (PUT/PATCH/DELETE/POST) unless you pass `--safe-only`.
 Only point it at systems you own or are explicitly authorized to test, and use

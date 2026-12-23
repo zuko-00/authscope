@@ -7,16 +7,17 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json as _json
 import logging
 import shlex
 import time
-from urllib.parse import urlparse, urlencode, parse_qsl, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import aiohttp
 
-from .detectors import evaluate, build_finding
+from .detectors import build_finding, evaluate
 from .id_mutator import generate_candidate_ids
-from .models import Endpoint, Finding, Profile, ProbeResult
+from .models import Endpoint, Finding, ProbeResult, Profile
 from .ratelimit import RateLimiter
 
 log = logging.getLogger("authscope")
@@ -41,24 +42,35 @@ def _inject_query_ids(url: str, query_id_params: list[str], obj_id: str) -> str:
     return urlunparse(parsed._replace(query=new_query))
 
 
-def _inject_body_ids(body: dict | None, body_id_fields: list[str], obj_id: str) -> dict | None:
+def _inject_body_ids(
+    body: dict | None, body_id_fields: list[str], obj_id: str
+) -> dict | None:
     if body is None or not body_id_fields:
         return body
     out = copy.deepcopy(body)
     for field in body_id_fields:
-        out[field] = obj_id
+        parts = field.split(".")
+        cursor = out
+        for key in parts[:-1]:
+            if isinstance(cursor, dict) and isinstance(cursor.get(key), dict):
+                cursor = cursor[key]
+            else:
+                cursor = None
+                break
+        if isinstance(cursor, dict) and parts[-1] in cursor:
+            cursor[parts[-1]] = obj_id
     return out
 
 
-def _curl_repro(method: str, url: str, headers: dict, cookies: dict, body: dict | None) -> str:
+def _curl_repro(
+    method: str, url: str, headers: dict, cookies: dict, body: dict | None
+) -> str:
     parts = ["curl", "-s", "-X", shlex.quote(method)]
     for k, v in headers.items():
         parts += ["-H", shlex.quote(f"{k}: {v}")]
     for k, v in cookies.items():
         parts += ["-b", shlex.quote(f"{k}={v}")]
     if body is not None:
-        import json as _json
-
         parts += ["-H", shlex.quote("Content-Type: application/json")]
         parts += ["-d", shlex.quote(_json.dumps(body))]
     parts.append(shlex.quote(url))
@@ -85,8 +97,7 @@ class Scanner:
         self.rate_limiter = RateLimiter(requests_per_second)
         self.max_retries = max_retries
         self.safe_methods_only = safe_methods_only
-        self.id_spread = id_spread
-        # Auto-detect a profile that looks anonymous/unauthenticated if not told.
+        self.id_spread = max(0, id_spread)
         self.anonymous_profile_name = anonymous_profile_name or next(
             (n for n, p in profiles.items() if p.role in {"anonymous", "unauth", "guest"}),
             None,
@@ -114,6 +125,7 @@ class Scanner:
                         json=json_body,
                         timeout=self.timeout,
                         ssl=False,
+                        allow_redirects=False,
                     ) as resp:
                         text = await resp.text()
                         elapsed = (time.monotonic() - start) * 1000
@@ -127,7 +139,9 @@ class Scanner:
                         )
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 last_error = str(exc)
-                log.debug("Request error (attempt %d) for %s %s: %s", attempt, method, url, exc)
+                log.debug(
+                    "Request error (attempt %d) for %s %s: %s", attempt, method, url, exc
+                )
                 await asyncio.sleep(0.25 * (attempt + 1))
 
         return ProbeResult(
@@ -150,7 +164,9 @@ class Scanner:
         owner = self.profiles[endpoint.owner_profile]
         owner_body = _inject_body_ids(endpoint.json_body, endpoint.body_id_fields, obj_id)
 
-        owner_result = await self._request(session, endpoint.method, target_url, owner, owner_body)
+        owner_result = await self._request(
+            session, endpoint.method, target_url, owner, owner_body
+        )
 
         findings: list[Finding] = []
         if owner_result.status != endpoint.expected_owner_status or owner_result.error:
@@ -160,7 +176,10 @@ class Scanner:
         if self.anonymous_profile_name and self.anonymous_profile_name in self.profiles:
             anon = self.profiles[self.anonymous_profile_name]
             negative_control = await self._request(
-                session, endpoint.method, target_url, anon,
+                session,
+                endpoint.method,
+                target_url,
+                anon,
                 _inject_body_ids(endpoint.json_body, endpoint.body_id_fields, obj_id),
             )
 
@@ -170,20 +189,28 @@ class Scanner:
             if self.anonymous_profile_name == prof_name and negative_control is not None:
                 tested_result = negative_control
             else:
-                tested_body = _inject_body_ids(endpoint.json_body, endpoint.body_id_fields, obj_id)
+                tested_body = _inject_body_ids(
+                    endpoint.json_body, endpoint.body_id_fields, obj_id
+                )
                 tested_result = await self._request(
                     session, endpoint.method, target_url, profile, tested_body
                 )
 
             verdict = evaluate(
-                endpoint.method, owner_result, tested_result, negative_control,
+                endpoint.method,
+                owner_result,
+                tested_result,
+                negative_control,
                 endpoint.expected_owner_status,
             )
             if verdict is None:
                 continue
             severity, confidence, reason = verdict
             curl = _curl_repro(
-                endpoint.method, target_url, profile.headers, profile.cookies,
+                endpoint.method,
+                target_url,
+                profile.headers,
+                profile.cookies,
                 _inject_body_ids(endpoint.json_body, endpoint.body_id_fields, obj_id),
             )
             findings.append(
@@ -205,13 +232,22 @@ class Scanner:
         return findings
 
     async def scan_endpoint(
-        self, session: aiohttp.ClientSession, endpoint: Endpoint, global_id_pool: list[str]
+        self,
+        session: aiohttp.ClientSession,
+        endpoint: Endpoint,
+        global_id_pool: list[str],
     ) -> list[Finding]:
         if self.safe_methods_only and endpoint.method not in {"GET", "HEAD", "OPTIONS"}:
             return []
         if endpoint.owner_profile not in self.profiles:
-            log.warning("Endpoint %r references unknown profile %r — skipping", endpoint.name, endpoint.owner_profile)
+            log.warning(
+                "Endpoint %r references unknown profile %r — skipping",
+                endpoint.name,
+                endpoint.owner_profile,
+            )
             return []
+
+        validate_allowlist(endpoint.url, self.allow_hosts)
 
         ids = (
             generate_candidate_ids(endpoint.ids, global_id_pool, spread=self.id_spread)
@@ -222,7 +258,9 @@ class Scanner:
         tasks = []
         for obj_id in ids:
             target_url = (
-                endpoint.url.replace("{id}", str(obj_id)) if "{id}" in endpoint.url else endpoint.url
+                endpoint.url.replace("{id}", str(obj_id))
+                if "{id}" in endpoint.url
+                else endpoint.url
             )
             target_url = _inject_query_ids(target_url, endpoint.query_id_params, obj_id)
             validate_allowlist(target_url, self.allow_hosts)

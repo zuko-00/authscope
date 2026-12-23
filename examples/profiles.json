@@ -1,0 +1,24 @@
+{
+  "user_a": {
+    "role": "user",
+    "headers": {
+      "Authorization": "Bearer REPLACE_USER_A_TOKEN"
+    }
+  },
+  "user_b": {
+    "role": "user",
+    "headers": {
+      "Authorization": "Bearer REPLACE_USER_B_TOKEN"
+    }
+  },
+  "admin": {
+    "role": "admin",
+    "headers": {
+      "Authorization": "Bearer REPLACE_ADMIN_TOKEN"
+    }
+  },
+  "unauth": {
+    "role": "anonymous",
+    "headers": {}
+  }
+}

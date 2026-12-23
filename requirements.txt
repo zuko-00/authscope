@@ -1,0 +1,4 @@
+aiohttp>=3.9.0
+
+# Optional, only needed if you use .yaml/.yml config files instead of JSON:
+# pyyaml>=6.0

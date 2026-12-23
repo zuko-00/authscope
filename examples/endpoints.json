@@ -1,0 +1,43 @@
+[
+  {
+    "name": "Get order by ID (path param)",
+    "method": "GET",
+    "url": "http://127.0.0.1:5000/api/orders/{id}",
+    "owner_profile": "user_a",
+    "ids": ["101", "102"],
+    "mutate_ids": true,
+    "expected_owner_status": 200,
+    "tags": ["orders", "owasp:api1-bola"]
+  },
+  {
+    "name": "Delete profile (path param, state-changing)",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:5000/api/users/{id}",
+    "owner_profile": "user_a",
+    "ids": ["101"],
+    "expected_owner_status": 200,
+    "tags": ["users", "owasp:api1-bola", "state-changing"]
+  },
+  {
+    "name": "Get invoice (query param ID)",
+    "method": "GET",
+    "url": "http://127.0.0.1:5000/api/invoices?format=json",
+    "owner_profile": "user_a",
+    "ids": ["501", "502"],
+    "query_id_params": ["invoice_id"],
+    "mutate_ids": true,
+    "expected_owner_status": 200,
+    "tags": ["billing", "owasp:api1-bola"]
+  },
+  {
+    "name": "Update shipping address (body field ID)",
+    "method": "PATCH",
+    "url": "http://127.0.0.1:5000/api/shipping",
+    "owner_profile": "user_a",
+    "ids": ["101"],
+    "body_id_fields": ["order_id"],
+    "json": { "address_line1": "123 Test St" },
+    "expected_owner_status": 200,
+    "tags": ["orders", "owasp:api1-bola", "state-changing"]
+  }
+]
